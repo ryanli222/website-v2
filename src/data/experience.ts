@@ -31,7 +31,7 @@ export function getExperienceBySlug(slug: string): Experience | undefined {
 export const experiences: Experience[] = [
   {
     slug: "hestus",
-    role: "Software Engineer",
+    role: "Software Development Intern",
     company: "Hestus (YC S24)",
     description: "Datasets and tooling.",
     href: "https://www.hestus.co/",

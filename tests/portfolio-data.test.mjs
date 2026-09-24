@@ -34,7 +34,7 @@ test("Hestus is the first concise experience and links to its product", () => {
       {
         slug: "hestus",
         company: "Hestus (YC S24)",
-        role: "Software Engineer",
+        role: "Software Development Intern",
         description: "Datasets and tooling.",
         href: "https://www.hestus.co/",
       },
