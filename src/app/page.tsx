@@ -10,8 +10,8 @@ import { Footer } from "@/components/footer";
 import { experiences } from "@/data/experience";
 
 const featured = [
-  { title: "Autonomous Wheelchair", category: "YHack 1st Place Hardware", image: "/chair.png", href: "/projects/autonomous-wheelchair" },
-  { title: "Robotic Hand", category: "Projects", image: "/hand.png", href: "/projects/robotic-hand", hoverScale: 1.15 },
+  { title: "Omni-Assist", category: "yHack 1st Place", image: "/chair.png", href: "/projects/autonomous-wheelchair" },
+  { title: "Robot Hand", category: "Projects", image: "/hand.png", href: "/projects/robotic-hand", hoverScale: 1.15 },
   { title: "Canopi", category: "Projects", image: "/canopi.png", href: "/projects/canopi" },
   { title: "Scroll Wizard", category: "Projects", image: "/projects/scroll-wizard/kynexa-card.png", href: "/projects/scroll-wizard" },
   { title: "Motion Camera", category: "Projects", image: "/cam icon.png", href: "/projects/motion-camera" },

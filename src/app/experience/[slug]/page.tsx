@@ -197,7 +197,8 @@ export default function ExperiencePage() {
             </h1>
           </div>
 
-          {experience.image ? (
+          {/* ponytail: logo images are for the card only, not a 450px cover hero */}
+          {experience.image && !experience.image.startsWith("/logos/") ? (
             <div className="animate-fade-in delay-2 mb-5">
               <div className="relative w-full h-[350px] md:h-[450px] overflow-hidden rounded-lg">
                 <Image
