@@ -1,5 +1,5 @@
 import { createReadStream, existsSync } from "node:fs";
-import { mkdir, mkdtemp } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -14,6 +14,8 @@ const MIME_TYPES = new Map([
   [".mp4", "video/mp4"],
   [".webp", "image/webp"],
 ]);
+
+export const FPS = 60;
 
 export function buildScrollStops() {
   return [
@@ -32,6 +34,32 @@ export function buildScrollStops() {
 
 export function loaderWaitOptions() {
   return { state: "hidden", timeout: 30_000 };
+}
+
+const easeInOutCubic = (t) =>
+  t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+
+// One scroll progress value per output frame: eased travel between stops,
+// a hold at each stop, longer holds at the start and end.
+export function buildFrameSchedule(
+  stops = buildScrollStops(),
+  fps = FPS,
+  { travelMs = 1200, holdMs = 800, endHoldMs = 1500 } = {},
+) {
+  const frames = [];
+  const count = (ms) => Math.round((ms / 1000) * fps);
+  stops.forEach((stop, index) => {
+    if (index > 0) {
+      const from = stops[index - 1];
+      const n = count(travelMs);
+      for (let i = 1; i <= n; i++) {
+        frames.push(from + (stop - from) * easeInOutCubic(i / n));
+      }
+    }
+    const isEnd = index === 0 || index === stops.length - 1;
+    for (let i = 0; i < count(isEnd ? endHoldMs : holdMs); i++) frames.push(stop);
+  });
+  return frames;
 }
 
 function run(command, args) {
@@ -101,6 +129,10 @@ export async function recordKynexa() {
     throw new Error(`Playwright not found at ${playwrightEntry}`);
   }
 
+  const frameCount = JSON.parse(
+    await (await import("node:fs/promises")).readFile(path.join(kynexaRoot, "config.json"), "utf8"),
+  ).frames.count;
+
   await mkdir(outputDirectory, { recursive: true });
   const captureDirectory = await mkdtemp(path.join(tmpdir(), "kynexa-capture-"));
   const preview = await startStaticServer(kynexaRoot);
@@ -108,44 +140,55 @@ export async function recordKynexa() {
   const browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({
     viewport: { width: 1440, height: 900 },
-    recordVideo: {
-      dir: captureDirectory,
-      size: { width: 1440, height: 900 },
-    },
+    deviceScaleFactor: 1,
   });
   const page = await context.newPage();
-  const video = page.video();
+
+  // The engine draws the nearest *loaded* frame, so scrolling before the
+  // preload finishes is what made the old capture stutter. Wait for every
+  // scrub frame to arrive before touching the scroll position.
+  let loadedFrames = 0;
+  const preloaded = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("Timed out preloading scrub frames")), 90_000);
+    page.on("response", (response) => {
+      if (response.ok() && /\/frames\/frame-\d+\.webp$/.test(response.url())) {
+        loadedFrames += 1;
+        if (loadedFrames >= frameCount) {
+          clearTimeout(timer);
+          resolve();
+        }
+      }
+    });
+  });
 
   try {
     await page.goto(preview.url, { waitUntil: "networkidle" });
     await page.waitForSelector("#loader", loaderWaitOptions());
-    await page.waitForTimeout(1_200);
+    await preloaded;
+    await page.waitForTimeout(500);
 
-    for (const stop of buildScrollStops()) {
-      await page.evaluate(async (progress) => {
+    // Fake clock: every captured frame advances page time by exactly one
+    // frame, so the engine's smoothing and Lenis see a perfect 60 Hz no matter
+    // how long each screenshot takes.
+    await page.clock.install();
+    const frameMs = 1000 / FPS;
+    const schedule = buildFrameSchedule();
+
+    for (const [index, progress] of schedule.entries()) {
+      await page.evaluate((p) => {
         const maximumScroll = document.documentElement.scrollHeight - window.innerHeight;
-        const start = window.scrollY;
-        const target = maximumScroll * progress;
-        const duration = 900;
-        const startedAt = performance.now();
-
-        await new Promise((resolve) => {
-          const tick = (now) => {
-            const elapsed = Math.min(1, (now - startedAt) / duration);
-            const eased = elapsed < 0.5
-              ? 4 * elapsed * elapsed * elapsed
-              : 1 - Math.pow(-2 * elapsed + 2, 3) / 2;
-            window.scrollTo(0, start + (target - start) * eased);
-            if (elapsed < 1) requestAnimationFrame(tick);
-            else resolve();
-          };
-          requestAnimationFrame(tick);
-        });
-      }, stop);
-      await page.waitForTimeout(stop === 0 || stop === 1 ? 1_100 : 650);
+        window.scrollTo(0, maximumScroll * p);
+      }, progress);
+      await page.clock.runFor(frameMs);
+      await page.screenshot({
+        path: path.join(captureDirectory, `frame-${String(index).padStart(5, "0")}.jpg`),
+        type: "jpeg",
+        quality: 92,
+        animations: "allow",
+        caret: "hide",
+      });
+      if (index % 120 === 0) console.log(`captured ${index}/${schedule.length}`);
     }
-
-    await page.waitForTimeout(900);
   } finally {
     await page.close();
     await context.close();
@@ -153,15 +196,15 @@ export async function recordKynexa() {
     await preview.close();
   }
 
-  if (!video) throw new Error("Playwright did not create a video recording");
-  const webmPath = await video.path();
   const mp4Path = path.join(outputDirectory, "kynexa-demo.mp4");
   const posterPath = path.join(outputDirectory, "kynexa-poster.webp");
 
   await run("ffmpeg", [
     "-y",
+    "-framerate",
+    String(FPS),
     "-i",
-    webmPath,
+    path.join(captureDirectory, "frame-%05d.jpg"),
     "-an",
     "-c:v",
     "libx264",
@@ -189,6 +232,7 @@ export async function recordKynexa() {
     "82",
     posterPath,
   ]);
+  await rm(captureDirectory, { recursive: true, force: true });
 
   console.log(`Recorded ${mp4Path}`);
   console.log(`Created ${posterPath}`);
