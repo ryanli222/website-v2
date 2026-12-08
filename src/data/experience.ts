@@ -31,7 +31,7 @@ export function getExperienceBySlug(slug: string): Experience | undefined {
 export const experiences: Experience[] = [
   {
     slug: "general-instinct",
-    role: "Reinforcement Learning Researcher",
+    role: "Incoming Reinforcement Learning Researcher (W27)",
     company: "General Instinct",
     description: "Research.",
     href: "https://general-instinct.com/",
